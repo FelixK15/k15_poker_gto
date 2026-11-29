@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/gto_api.dart';
@@ -10,27 +8,14 @@ class RemoteTarget {
   const RemoteTarget({
     required this.host,
     required this.port,
-    this.token = '',
-    this.tls = false,
-    this.certificatePath = '',
-    this.certificate,
+    this.password = '',
   });
 
   final String host;
   final int port;
-  final String token;
 
-  /// Whether to encrypt the connection.
-  final bool tls;
-
-  /// With [tls]: a PEM file holding the server's own certificate, for servers
-  /// whose certificate no public authority signed. Empty to rely on the
-  /// system's trusted authorities.
-  final String certificatePath;
-
-  /// With [tls]: that certificate's PEM bytes when the app already has them.
-  /// Used when [certificatePath] is empty.
-  final List<int>? certificate;
+  /// Empty for a server without a password.
+  final String password;
 }
 
 typedef RemoteConnector = Future<GtoApi> Function(RemoteTarget target);
@@ -38,34 +23,13 @@ typedef LocalConnector = Future<GtoApi> Function();
 
 /// How the app reaches a remote server. Overridden in tests.
 final remoteConnectorProvider = Provider<RemoteConnector>(
-  (ref) => (target) async {
-    var certificate = target.tls ? target.certificate : null;
-    if (target.tls && target.certificatePath.isNotEmpty) {
-      try {
-        certificate = await File(target.certificatePath).readAsBytes();
-      } on FileSystemException {
-        throw CertificateFileException(target.certificatePath);
-      }
-    }
-    return GrpcGtoApi.connect(
-      host: target.host,
-      port: target.port,
-      token: target.token,
-      tls: target.tls,
-      trustedCertificate: certificate,
-    );
-  },
+  (ref) =>
+      (target) => GrpcGtoApi.connect(
+        host: target.host,
+        port: target.port,
+        password: target.password,
+      ),
 );
-
-/// Thrown when the certificate file the user named cannot be read.
-class CertificateFileException implements Exception {
-  CertificateFileException(this.path);
-
-  final String path;
-
-  @override
-  String toString() => 'The certificate file "$path" cannot be read.';
-}
 
 /// How the app starts a server on this computer. Overridden in tests.
 final localConnectorProvider = Provider<LocalConnector>(

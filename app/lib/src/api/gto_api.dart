@@ -105,7 +105,7 @@ class IncompatibleServerException implements Exception {
 class GrpcGtoApi implements GtoApi {
   GrpcGtoApi._(
     this._channel,
-    this._token,
+    this._password,
     this.label,
     this.isLocal,
     this._onClose,
@@ -117,15 +117,13 @@ class GrpcGtoApi implements GtoApi {
       _locks = LockServiceClient(_channel);
 
   /// Opens a channel and checks that a compatible server answers with this
-  /// token. [onClose] runs after the channel is shut down.
+  /// password (empty for a server without one). [onClose] runs after the channel is shut down.
   static Future<GrpcGtoApi> connect({
     required String host,
     required int port,
-    String token = '',
+    String password = '',
     String? label,
     bool isLocal = false,
-    bool tls = false,
-    List<int>? trustedCertificate,
     Future<void> Function()? onClose,
     Future<String>? lost,
   }) async {
@@ -133,17 +131,13 @@ class GrpcGtoApi implements GtoApi {
       host,
       port: port,
       options: ChannelOptions(
-        // With TLS the server must present a certificate for [host] that the
-        // system trusts, or exactly [trustedCertificate] for a self-signed one.
-        credentials: tls
-            ? ChannelCredentials.secure(certificates: trustedCertificate)
-            : const ChannelCredentials.insecure(),
+        credentials: const ChannelCredentials.insecure(),
         connectTimeout: const Duration(seconds: 5),
       ),
     );
     final api = GrpcGtoApi._(
       channel,
-      token,
+      password,
       label ?? '$host:$port',
       isLocal,
       onClose,
@@ -166,7 +160,7 @@ class GrpcGtoApi implements GtoApi {
   }
 
   final ClientChannel _channel;
-  final String _token;
+  final String _password;
   final Future<void> Function()? _onClose;
   final ServerServiceClient _server;
   final TreeServiceClient _trees;
@@ -189,7 +183,9 @@ class GrpcGtoApi implements GtoApi {
   CallOptions _options([Duration? timeout = const Duration(seconds: 30)]) =>
       CallOptions(
         timeout: timeout,
-        metadata: _token.isEmpty ? null : {'authorization': 'Bearer $_token'},
+        metadata: _password.isEmpty
+            ? null
+            : {'authorization': 'Bearer $_password'},
       );
 
   @override
@@ -299,19 +295,15 @@ String describeError(Object error) {
     final message = error.message ?? '';
     switch (error.code) {
       case StatusCode.unavailable:
-        // A failed TLS handshake also ends up here.
-        return message.toLowerCase().contains('certificate') ||
-                message.toLowerCase().contains('handshake')
-            ? 'The server\'s certificate was not accepted.'
-            : 'No server reachable at that address.';
+        return 'No server reachable at that address.';
       case StatusCode.deadlineExceeded:
         return 'The server did not answer in time.';
       case StatusCode.unimplemented:
         return 'Something answered, but it is not a K15 GTO server.';
       case StatusCode.unauthenticated:
         return message.contains('wrong')
-            ? 'The access token is wrong.'
-            : 'This server needs an access token.';
+            ? 'The password is wrong.'
+            : 'This server needs a password.';
       case StatusCode.invalidArgument:
       case StatusCode.notFound:
       case StatusCode.failedPrecondition:

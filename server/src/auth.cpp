@@ -7,7 +7,7 @@ namespace gto::server {
 namespace {
 
 /// Compares without stopping at the first difference, so that response time
-/// does not reveal how much of a guessed token was right.
+/// does not reveal how much of a guessed password was right.
 bool equal_constant_time(std::string_view a, std::string_view b) {
   unsigned difference = static_cast<unsigned>(a.size() ^ b.size());
   for (std::size_t i = 0; i < a.size(); ++i) {
@@ -27,12 +27,12 @@ grpc::Status Auth::check(const grpc::ServerContext& context) const {
   const auto& metadata = context.client_metadata();
   const auto it = metadata.find("authorization");
   if (it == metadata.end()) {
-    return {grpc::StatusCode::UNAUTHENTICATED, "this server needs an access token"};
+    return {grpc::StatusCode::UNAUTHENTICATED, "this server needs a password"};
   }
   const std::string_view value(it->second.data(), it->second.size());
   if (value.substr(0, kPrefix.size()) != kPrefix ||
-      !equal_constant_time(value.substr(kPrefix.size()), token_)) {
-    return {grpc::StatusCode::UNAUTHENTICATED, "the access token is wrong"};
+      !equal_constant_time(value.substr(kPrefix.size()), password_)) {
+    return {grpc::StatusCode::UNAUTHENTICATED, "the password is wrong"};
   }
   return grpc::Status::OK;
 }

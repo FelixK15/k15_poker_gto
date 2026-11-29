@@ -1,13 +1,11 @@
 // Tests against a real gto-server. Each group is skipped unless its
 // environment variable is set.
 //
-// A server that is already running (set GTO_SERVER_TOKEN too if it has one):
+// A server that is already running (set GTO_SERVER_PASSWORD too if it has
+// one):
 //
 //   gto-server --port 50051
 //   $env:GTO_SERVER_PORT = "50051"; flutter test test/live_server_test.dart
-//
-// For a server started with --tls-cert, also set GTO_SERVER_CERT to that
-// certificate file and GTO_SERVER_HOST to a name the certificate is for.
 //
 // Starting the server from the app, as "This computer" does:
 //
@@ -89,22 +87,15 @@ void main() {
   final environment = Platform.environment;
   final port = int.tryParse(environment['GTO_SERVER_PORT'] ?? '');
   final host = environment['GTO_SERVER_HOST'] ?? '127.0.0.1';
-  final token = environment['GTO_SERVER_TOKEN'] ?? '';
+  final password = environment['GTO_SERVER_PASSWORD'] ?? '';
   final serverPath = environment['GTO_SERVER_PATH'] ?? '';
-  // PEM file of the server's certificate, if it was started with TLS.
-  final certificatePath = environment['GTO_SERVER_CERT'] ?? '';
-  final tls = certificatePath.isNotEmpty;
-  List<int>? certificate() =>
-      tls ? File(certificatePath).readAsBytesSync() : null;
 
   group('a running server', () {
     test('describes itself and solves a spot', () async {
       final api = await GrpcGtoApi.connect(
         host: host,
         port: port!,
-        token: token,
-        tls: tls,
-        trustedCertificate: certificate(),
+        password: password,
       );
       addTearDown(api.close);
 
@@ -118,14 +109,12 @@ void main() {
       await solveAndBrowse(api);
     });
 
-    test('turns away a wrong token', () async {
+    test('turns away a wrong password', () async {
       await expectLater(
         GrpcGtoApi.connect(
           host: host,
           port: port!,
-          token: 'not-the-token',
-          tls: tls,
-          trustedCertificate: certificate(),
+          password: 'not-the-password',
         ),
         throwsA(
           isA<GrpcError>().having(
@@ -135,25 +124,7 @@ void main() {
           ),
         ),
       );
-    }, skip: token.isEmpty ? 'the server has no token' : false);
-
-    test(
-      'an encrypting server refuses plain and untrusted connections',
-      () async {
-        // Without TLS the two sides do not understand each other.
-        await expectLater(
-          GrpcGtoApi.connect(host: host, port: port!, token: token),
-          throwsA(isA<GrpcError>()),
-        );
-        // With TLS but without trusting its self-signed certificate, the
-        // client must not go on.
-        await expectLater(
-          GrpcGtoApi.connect(host: host, port: port, token: token, tls: true),
-          throwsA(isA<GrpcError>()),
-        );
-      },
-      skip: tls ? false : 'the server does not use TLS',
-    );
+    }, skip: password.isEmpty ? 'the server has no password' : false);
   }, skip: port == null ? 'GTO_SERVER_PORT not set' : false);
 
   group('a server started by the app', () {

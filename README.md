@@ -54,24 +54,17 @@ The server solves one job at a time and keeps jobs and their solutions in `./gto
 already solves returns that job instead of solving it again (`force_new` in the request turns
 this off). `--help` lists all options.
 
-It listens on `127.0.0.1` unless `--host` says otherwise. To accept clients from other machines it
-needs an access token, which clients send with every call:
+It listens on `127.0.0.1` unless `--host` says otherwise. To accept clients from other machines,
+pass `--host 0.0.0.0`. A password is optional; with one, clients must send it with every call:
 
 ```powershell
-$env:GTO_SERVER_TOKEN = "choose-a-long-random-string"
+$env:GTO_SERVER_PASSWORD = "choose-a-long-random-string"
 build\windows\server\Release\gto-server.exe --host 0.0.0.0 --port 50051
 ```
 
-To encrypt connections, give the server a certificate and its key; clients then switch on
-"Encrypted connection (TLS)":
-
-```powershell
-build\windows\server\Release\gto-server.exe --host 0.0.0.0 --tls-cert server.pem --tls-key server.key
-```
-
-With a certificate you made yourself (self-signed), the client also needs that `.pem` file and asks
-for its path. The certificate must be for the name or address clients connect to. Without TLS,
-reach a server on a network you do not trust through a VPN or an SSH tunnel.
+Without a password anyone who can reach the port can use the server, and the server warns about
+that at startup. Connections are not encrypted, so the password travels in the clear: reach a
+server on a network you do not trust through a VPN or an SSH tunnel.
 
 `docker/Dockerfile` builds the server for Linux. It has not been built yet.
 
@@ -123,7 +116,9 @@ flutter run -d windows
 ```
 
 On the first screen choose **This computer** to solve locally, or **A server** to connect to a
-`gto-server` elsewhere (host, port and, if it has one, its access token).
+`gto-server` elsewhere (host, port and, if it has one, its password). The app remembers the
+server it last connected to; tick **Remember password** to keep the password too. It is stored
+unencrypted in `settings.json` in the app's support directory.
 
 Solving locally starts `gto-server` in the background. The app looks for it next to its own
 executable, then in the C++ build output of this checkout (`build\windows\server\Release`), so

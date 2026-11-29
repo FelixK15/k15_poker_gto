@@ -30,7 +30,7 @@ bool ends_stream(v1::JobState state) {
 
 }  // namespace
 
-// Every handler starts by checking the caller's token.
+// Every handler starts by checking the caller's password.
 #define GTO_REQUIRE_AUTH(context)                                   \
   if (const grpc::Status auth = auth_.check(*(context)); !auth.ok()) return auth
 

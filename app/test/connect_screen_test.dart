@@ -1,13 +1,14 @@
 import 'dart:async';
-import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grpc/grpc.dart';
 import 'package:k15_gto/src/api/gto_api.dart';
 import 'package:k15_gto/src/app.dart';
 import 'package:k15_gto/src/connection/local_server.dart';
+import 'package:k15_gto/src/connection/saved_server.dart';
 import 'package:k15_gto/src/connection/server_connection.dart';
 
 import 'fake_api.dart';
@@ -16,6 +17,7 @@ Future<void> pumpApp(
   WidgetTester tester, {
   RemoteConnector? remote,
   LocalConnector? local,
+  MemorySavedServerStore? store,
 }) {
   // Tall enough that the connect button stays on screen with every field shown.
   tester.view.physicalSize = const Size(900, 1300);
@@ -30,6 +32,10 @@ Future<void> pumpApp(
         localConnectorProvider.overrideWithValue(
           local ?? () async => fail('local connector not expected'),
         ),
+        savedServerStoreProvider.overrideWithValue(
+          store ?? MemorySavedServerStore(),
+        ),
+        initialSavedServerProvider.overrideWithValue(store?.server),
       ],
       child: const GtoApp(),
     ),
@@ -37,7 +43,9 @@ Future<void> pumpApp(
 }
 
 void main() {
-  testWidgets('connects to a server with host, port and token', (tester) async {
+  testWidgets('connects to a server with host, port and password', (
+    tester,
+  ) async {
     RemoteTarget? target;
     final api = FakeApi();
     await pumpApp(
@@ -53,13 +61,13 @@ void main() {
       'solver.example',
     );
     await tester.enterText(find.byKey(const Key('port-field')), '6000');
-    await tester.enterText(find.byKey(const Key('token-field')), ' s3cret ');
+    await tester.enterText(find.byKey(const Key('password-field')), ' s3cret ');
     await tester.tap(find.byKey(const Key('connect-button')));
     await tester.pumpAndSettle();
 
     expect(target!.host, 'solver.example');
     expect(target!.port, 6000);
-    expect(target!.token, 's3cret');
+    expect(target!.password, 's3cret');
     // The app moved on to the home screen and names the server.
     expect(find.byKey(const Key('server-label')), findsOneWidget);
     expect(find.textContaining('solver.example:50051'), findsOneWidget);
@@ -89,17 +97,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No server reachable at that address.'), findsOneWidget);
 
-    error = const GrpcError.unauthenticated(
-      'this server needs an access token',
-    );
+    error = const GrpcError.unauthenticated('this server needs a password');
     await tester.tap(find.byKey(const Key('connect-button')));
     await tester.pumpAndSettle();
-    expect(find.text('This server needs an access token.'), findsOneWidget);
+    expect(find.text('This server needs a password.'), findsOneWidget);
 
-    error = const GrpcError.unauthenticated('the access token is wrong');
+    error = const GrpcError.unauthenticated('the password is wrong');
     await tester.tap(find.byKey(const Key('connect-button')));
     await tester.pumpAndSettle();
-    expect(find.text('The access token is wrong.'), findsOneWidget);
+    expect(find.text('The password is wrong.'), findsOneWidget);
 
     error = IncompatibleServerException(2);
     await tester.tap(find.byKey(const Key('connect-button')));
@@ -180,64 +186,75 @@ void main() {
     });
   });
 
-  testWidgets('asks for an encrypted connection with a certificate file', (
+  testWidgets('remembers the server, and the password only when asked', (
     tester,
   ) async {
+    final store = MemorySavedServerStore();
+    await pumpApp(tester, remote: (_) async => FakeApi(), store: store);
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byKey(const Key('remember-password')))
+          .value,
+      isFalse,
+    );
+
+    await tester.enterText(find.byKey(const Key('host-field')), 'solver.lan');
+    await tester.enterText(find.byKey(const Key('password-field')), 's3cret');
+    await tester.tap(find.byKey(const Key('connect-button')));
+    await tester.pumpAndSettle();
+    expect(store.server!.host, 'solver.lan');
+    expect(store.server!.port, 50051);
+    expect(store.server!.password, isNull);
+
+    await tester.tap(find.byKey(const Key('disconnect-button')));
+    await tester.pumpAndSettle();
+    // Still filled in with the server, but not the password.
+    expect(find.text('solver.lan'), findsOneWidget);
+    expect(find.text('s3cret'), findsNothing);
+    await tester.enterText(find.byKey(const Key('password-field')), 's3cret');
+    await tester.tap(find.byKey(const Key('remember-password')));
+    await tester.tap(find.byKey(const Key('connect-button')));
+    await tester.pumpAndSettle();
+    expect(store.server!.password, 's3cret');
+  });
+
+  testWidgets('starts filled in with the remembered server', (tester) async {
     RemoteTarget? target;
+    final store = MemorySavedServerStore(
+      const SavedServer(host: 'solver.lan', port: 6000, password: 's3cret'),
+    );
     await pumpApp(
       tester,
       remote: (t) async {
         target = t;
         return FakeApi();
       },
+      store: store,
     );
-    expect(find.byKey(const Key('certificate-field')), findsNothing);
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byKey(const Key('remember-password')))
+          .value,
+      isTrue,
+    );
 
-    await tester.tap(find.byKey(const Key('tls-switch')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('certificate-field')),
-      ' C:/certs/server.pem ',
-    );
     await tester.tap(find.byKey(const Key('connect-button')));
     await tester.pumpAndSettle();
-
-    expect(target!.tls, isTrue);
-    expect(target!.certificatePath, 'C:/certs/server.pem');
+    expect(target!.host, 'solver.lan');
+    expect(target!.port, 6000);
+    expect(target!.password, 's3cret');
   });
 
-  testWidgets('connects in the clear unless asked otherwise', (tester) async {
-    RemoteTarget? target;
-    await pumpApp(
-      tester,
-      remote: (t) async {
-        target = t;
-        return FakeApi();
-      },
+  testWidgets('forgets the password as soon as asked', (tester) async {
+    final store = MemorySavedServerStore(
+      const SavedServer(host: 'solver.lan', port: 6000, password: 's3cret'),
     );
-    await tester.tap(find.byKey(const Key('connect-button')));
-    await tester.pumpAndSettle();
-    expect(target!.tls, isFalse);
-    expect(target!.certificatePath, isEmpty);
-  });
+    await pumpApp(tester, store: store);
 
-  testWidgets('explains certificate problems', (tester) async {
-    Object error = CertificateFileException('C:/nope.pem');
-    await pumpApp(tester, remote: (_) async => throw error);
-    await tester.tap(find.byKey(const Key('connect-button')));
+    await tester.tap(find.byKey(const Key('remember-password')));
     await tester.pumpAndSettle();
-    expect(
-      find.text('The certificate file "C:/nope.pem" cannot be read.'),
-      findsOneWidget,
-    );
-
-    error = const GrpcError.unavailable('Error connecting: HandshakeException');
-    await tester.tap(find.byKey(const Key('connect-button')));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('The server\'s certificate was not accepted.'),
-      findsOneWidget,
-    );
+    expect(store.server!.host, 'solver.lan');
+    expect(store.server!.password, isNull);
   });
 
   testWidgets('returns to the connect screen when the solver stops', (

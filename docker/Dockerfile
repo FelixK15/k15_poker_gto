@@ -5,11 +5,11 @@
 #       -p 127.0.0.1:50051:50051 --env-file /etc/k15-gto/server.env \
 #       -v k15-gto-data:/data k15-gto-server
 #
-# The env file holds GTO_SERVER_TOKEN=<long random string>. Published on
-# loopback as above, the server is reached through an SSH tunnel. To publish
-# it to the network instead, mount a certificate and add
-# "--tls-cert /certs/server.pem --tls-key /certs/server.key" after the image
-# name; note that Docker's published ports bypass ufw.
+# The env file holds GTO_SERVER_PASSWORD=<long random string> (optional, but
+# without it anyone who reaches the port can use the server). Published on
+# loopback as above, the server is reached through an SSH tunnel; the
+# connection itself is not encrypted. Note that Docker's published ports
+# bypass ufw.
 
 FROM ubuntu:24.04 AS build
 
@@ -52,6 +52,6 @@ USER gto
 VOLUME /data
 EXPOSE 50051
 
-# Listening on all interfaces of the container requires GTO_SERVER_TOKEN; the
-# server refuses to start without it.
+# Listens on all interfaces of the container; set GTO_SERVER_PASSWORD to keep
+# others out.
 ENTRYPOINT ["gto-server", "--host", "0.0.0.0", "--port", "50051", "--data-dir", "/data"]

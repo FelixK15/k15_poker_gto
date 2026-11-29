@@ -6,6 +6,7 @@ import '../api/gto_api.dart';
 import '../common/info_button.dart';
 import 'built_in_server.dart';
 import 'local_server.dart';
+import 'saved_server.dart';
 import 'server_connection.dart';
 
 enum ConnectionMode { local, remote }
@@ -25,37 +26,46 @@ class ConnectScreen extends ConsumerStatefulWidget {
 
 class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   final _formKey = GlobalKey<FormState>();
-  // A server compiled into this build fills in the form.
-  late final BuiltInServer? _builtIn = ref.read(builtInServerProvider);
-  late final _hostController = TextEditingController(
-    text: _builtIn?.host ?? '127.0.0.1',
-  );
-  late final _portController = TextEditingController(
-    text: '${_builtIn?.port ?? 50051}',
-  );
-  late final _tokenController = TextEditingController(text: _builtIn?.token);
-  final _certificateController = TextEditingController();
-  late bool _tls = _builtIn?.tls ?? false;
+  // The server connected to last fills in the form, else a server compiled
+  // into this build.
+  late final TextEditingController _hostController;
+  late final TextEditingController _portController;
+  late final TextEditingController _passwordController;
+  late bool _rememberPassword;
 
   late final bool _localSupported =
       widget.localSupported ?? localSolvingSupported;
-  late ConnectionMode _mode = _localSupported && _builtIn == null
-      ? ConnectionMode.local
-      : ConnectionMode.remote;
-
-  /// The built-in certificate belongs to the built-in server only.
-  bool get _usesBuiltInCertificate =>
-      _builtIn?.certificate != null &&
-      _hostController.text.trim() == _builtIn!.host;
+  late ConnectionMode _mode;
   bool _connecting = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final builtIn = ref.read(builtInServerProvider);
+    final saved = ref.read(savedServerProvider);
+    final host = saved?.host ?? builtIn?.host ?? '127.0.0.1';
+    _hostController = TextEditingController(text: host);
+    _portController = TextEditingController(
+      text: '${saved?.port ?? builtIn?.port ?? 50051}',
+    );
+    _passwordController = TextEditingController(
+      text:
+          saved?.password ??
+          // The built-in password belongs to the built-in server only.
+          (builtIn != null && host == builtIn.host ? builtIn.password : ''),
+    );
+    _rememberPassword = saved?.password != null;
+    _mode = _localSupported && builtIn == null
+        ? ConnectionMode.local
+        : ConnectionMode.remote;
+  }
 
   @override
   void dispose() {
     _hostController.dispose();
     _portController.dispose();
-    _tokenController.dispose();
-    _certificateController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
@@ -72,16 +82,21 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       if (_mode == ConnectionMode.local) {
         api = await ref.read(localConnectorProvider)();
       } else {
-        api = await ref.read(remoteConnectorProvider)(
-          RemoteTarget(
-            host: _hostController.text.trim(),
-            port: int.parse(_portController.text.trim()),
-            token: _tokenController.text.trim(),
-            tls: _tls,
-            certificatePath: _certificateController.text.trim(),
-            certificate: _usesBuiltInCertificate ? _builtIn!.certificate : null,
-          ),
+        final target = RemoteTarget(
+          host: _hostController.text.trim(),
+          port: int.parse(_portController.text.trim()),
+          password: _passwordController.text.trim(),
         );
+        api = await ref.read(remoteConnectorProvider)(target);
+        ref
+            .read(savedServerProvider.notifier)
+            .save(
+              SavedServer(
+                host: target.host,
+                port: target.port,
+                password: _rememberPassword ? target.password : null,
+              ),
+            );
       }
       // The app switches to the home screen when this is set.
       ref.read(connectionProvider.notifier).connected(api);
@@ -90,11 +105,20 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       setState(() {
         _error = error is LocalServerException
             ? error.message
-            : error is CertificateFileException
-            ? error.toString()
             : describeError(error);
         _connecting = false;
       });
+    }
+  }
+
+  void _setRememberPassword(bool remember) {
+    setState(() => _rememberPassword = remember);
+    // Forget a saved password at once, not only after the next connect.
+    final saved = ref.read(savedServerProvider);
+    if (!remember && saved != null && saved.password != null) {
+      ref
+          .read(savedServerProvider.notifier)
+          .save(SavedServer(host: saved.host, port: saved.port));
     }
   }
 
@@ -253,52 +277,35 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
           ),
           const SizedBox(height: 12),
           TextFormField(
-            key: const Key('token-field'),
-            controller: _tokenController,
+            key: const Key('password-field'),
+            controller: _passwordController,
             enabled: !_connecting,
             obscureText: true,
             autocorrect: false,
             enableSuggestions: false,
             decoration: InfoButton.decorate(
               const InputDecoration(
-                labelText: 'Access token',
+                labelText: 'Password',
                 helperText: 'Leave empty if the server has none.',
                 border: OutlineInputBorder(),
               ),
               'The password the server was started with. It keeps others '
-              'from using the server. Without TLS it is sent unencrypted.',
+              'from using the server. The connection is not encrypted, so '
+              'on an untrusted network use a VPN or an SSH tunnel.',
             ),
             onFieldSubmitted: (_) => _connect(),
           ),
-          SwitchListTile(
-            key: const Key('tls-switch'),
+          CheckboxListTile(
+            key: const Key('remember-password'),
             contentPadding: EdgeInsets.zero,
-            title: const Text('Encrypted connection (TLS)'),
-            subtitle: const Text(
-              'For servers started with a certificate. Use it whenever the '
-              'server is not on your own network.',
-            ),
-            value: _tls,
-            onChanged: _connecting ? null : (v) => setState(() => _tls = v),
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Remember password'),
+            subtitle: const Text('Kept unencrypted on this device.'),
+            value: _rememberPassword,
+            onChanged: _connecting
+                ? null
+                : (v) => _setRememberPassword(v ?? false),
           ),
-          if (_tls)
-            TextFormField(
-              key: const Key('certificate-field'),
-              controller: _certificateController,
-              enabled: !_connecting,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: 'Server certificate file',
-                helperText: _usesBuiltInCertificate
-                    ? 'Leave empty to use the certificate that comes with '
-                          'this build.'
-                    : 'Only for a self-signed certificate: the path of its '
-                          '.pem file on this device.',
-                helperMaxLines: 2,
-                border: const OutlineInputBorder(),
-              ),
-            ),
         ],
       ),
     );

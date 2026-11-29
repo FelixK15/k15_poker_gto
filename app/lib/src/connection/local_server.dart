@@ -24,7 +24,7 @@ bool get localSolvingSupported =>
 /// Starts `gto-server` as a child process and connects to it.
 ///
 /// The server listens on loopback only, on a port the system picks, and
-/// requires a token generated for this run. Its standard input is tied to
+/// requires a password generated for this run. Its standard input is tied to
 /// this process: closing it, or the app dying, shuts the server down, and the
 /// server saves a running solve on the way out.
 class LocalServer {
@@ -73,7 +73,7 @@ class LocalServer {
     return '$base${sep}K15GTO${sep}data';
   }
 
-  static String _newToken() {
+  static String _newPassword() {
     final random = Random.secure();
     return List.generate(
       32,
@@ -94,7 +94,7 @@ class LocalServer {
       );
     }
 
-    final token = _newToken();
+    final password = _newPassword();
     final Process process;
     try {
       process = await Process.start(
@@ -108,7 +108,7 @@ class LocalServer {
         ],
         // The environment, unlike the command line, is not visible to other
         // users of the machine.
-        environment: {'GTO_SERVER_TOKEN': token},
+        environment: {'GTO_SERVER_PASSWORD': password},
       );
     } on ProcessException catch (e) {
       throw LocalServerException(
@@ -150,7 +150,7 @@ class LocalServer {
       return await GrpcGtoApi.connect(
         host: '127.0.0.1',
         port: port,
-        token: token,
+        password: password,
         label: label,
         isLocal: true,
         onClose: stop,
