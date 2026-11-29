@@ -1,5 +1,6 @@
 #include "gto/mc/storage.h"
 
+#include <algorithm>
 #include <istream>
 #include <ostream>
 
